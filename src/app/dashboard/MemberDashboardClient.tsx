@@ -2,6 +2,7 @@
 
 import React, { useState, useTransition } from 'react';
 import SecurityClient from './SecurityClient';
+import MemberAskClient from './MemberAskClient';
 import { createBookingAction, cancelBookingAction } from './actions';
 
 export interface ResourceData {
@@ -705,6 +706,8 @@ export default function MemberDashboardClient({
           </section>
         </div>
       )}
+
+      {activeTab === 'overview' && <MemberAskClient />}
 
       {/* TAB 2: MY BOOKINGS */}
       {activeTab === 'bookings' && (

@@ -3,9 +3,9 @@
 import React, { useState, useEffect, useTransition, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { login, register, forgotPassword, verifyCodeAction } from '@/lib/auth/actions';
+import { login, register, forgotPassword, verifyCodeAction, completePasswordResetAction } from '@/lib/auth/actions';
 
-type AuthView = 'login' | 'register' | 'forgot-password' | 'verify';
+type AuthView = 'login' | 'register' | 'forgot-password' | 'verify' | 'reset-password';
 
 function EyeIcon({ open }: { open: boolean }) {
   return open ? (
@@ -149,21 +149,24 @@ function AuthContent() {
   const callbackError = searchParams.get('error');
 
   const [activeView, setActiveView] = useState<AuthView>(() => {
-    if (queryView === 'register' || queryView === 'forgot-password' || queryView === 'verify') {
+    if (queryView === 'register' || queryView === 'forgot-password' || queryView === 'verify' || queryView === 'reset-password') {
       return queryView;
     }
     return 'login';
   });
 
   useEffect(() => {
-    if (queryView === 'register' || queryView === 'forgot-password' || queryView === 'login' || queryView === 'verify') {
+    if (queryView === 'register' || queryView === 'forgot-password' || queryView === 'login' || queryView === 'verify' || queryView === 'reset-password') {
       setActiveView(queryView);
+    }
+    if (callbackError === 'reset_link_expired') {
+      setForgotError('Your password reset link is invalid or has expired. Please request a new one.');
     }
     const queryEmail = searchParams.get('email');
     if (queryEmail) {
       setVerifyEmail(queryEmail);
     }
-  }, [queryView, searchParams]);
+  }, [queryView, callbackError, searchParams]);
 
 
 
@@ -220,6 +223,14 @@ function AuthContent() {
   const [forgotError, setForgotError] = useState<string | null>(null);
   const [forgotSuccess, setForgotSuccess] = useState<string | null>(null);
   const [isForgotPending, startForgotTransition] = useTransition();
+
+  // State for Reset Password (via email recovery link)
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const [showResetPassword, setShowResetPassword] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetSuccess, setResetSuccess] = useState<string | null>(null);
+  const [isResetPending, startResetTransition] = useTransition();
 
   // State for Verification Code (Task 4 Step 10)
   const [verifyCode, setVerifyCode] = useState('');
@@ -371,6 +382,34 @@ function AuthContent() {
         setForgotError(result.error);
       } else if (result?.success) {
         setForgotSuccess(result.message ?? 'If that email is registered, you will receive a reset link.');
+      }
+    });
+  }
+
+  async function handleResetPasswordSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setResetError(null);
+    setResetSuccess(null);
+
+    if (resetNewPassword.trim().length < 8) {
+      setResetError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (resetNewPassword.trim() !== resetConfirmPassword.trim()) {
+      setResetError('Passwords do not match.');
+      return;
+    }
+
+    const formData = new FormData(event.currentTarget);
+
+    startResetTransition(async () => {
+      const result = await completePasswordResetAction(formData);
+      if (result?.error) {
+        setResetError(result.error);
+      } else if (result?.success) {
+        setResetSuccess(result.message ?? 'Password updated! You can now sign in.');
+        setResetNewPassword('');
+        setResetConfirmPassword('');
       }
     });
   }
@@ -1455,6 +1494,136 @@ function AuthContent() {
                     className="auth-outline-btn"
                   >
                     Back to sign in
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+
+          {/* ============================================================= */}
+          {/* VIEW: RESET PASSWORD (from email recovery link)               */}
+          {/* ============================================================= */}
+          {activeView === 'reset-password' && (
+            <div>
+              <div style={{ textAlign: 'center', marginBottom: 'var(--space-6)' }}>
+                <h1 className="type-headline-medium" style={{ color: 'var(--color-on-surface)', marginBottom: 'var(--space-2)' }}>
+                  Set a new password
+                </h1>
+                <p className="type-body-medium" style={{ color: 'var(--color-on-surface-variant)' }}>
+                  Choose a strong password for your Workn account.
+                </p>
+              </div>
+
+              {resetError && (
+                <div
+                  role="alert"
+                  style={{
+                    marginBottom: 'var(--space-5)',
+                    padding: 'var(--space-3) var(--space-4)',
+                    borderRadius: 'var(--radius-md)',
+                    backgroundColor: 'var(--color-error-container)',
+                    color: 'var(--color-on-error-container)',
+                    border: '1px solid color-mix(in srgb, var(--color-error) 20%, transparent)',
+                    fontSize: 'var(--type-body-small-font-size)',
+                    textAlign: 'left',
+                  }}
+                >
+                  {resetError}
+                </div>
+              )}
+
+              {resetSuccess ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)', textAlign: 'center' }}>
+                  <div
+                    role="status"
+                    style={{
+                      padding: 'var(--space-4)',
+                      borderRadius: 'var(--radius-md)',
+                      backgroundColor: 'var(--color-success-container)',
+                      color: 'var(--color-on-success-container)',
+                      fontSize: 'var(--type-body-medium-font-size)',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {resetSuccess}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => switchView('login')}
+                    className="wk-btn-primary"
+                    style={{ width: '100%' }}
+                  >
+                    Proceed to Sign in
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleResetPasswordSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
+                  <div>
+                    <label htmlFor="reset-new-password" className="wk-label">
+                      New password
+                    </label>
+                    <div style={{ position: 'relative' }}>
+                      <input
+                        id="reset-new-password"
+                        name="newPassword"
+                        type={showResetPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        required
+                        value={resetNewPassword}
+                        onChange={(e) => setResetNewPassword(e.target.value)}
+                        placeholder="Minimum 8 characters"
+                        className="wk-input"
+                        style={{ paddingRight: '44px' }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowResetPassword((v) => !v)}
+                        aria-label={showResetPassword ? 'Hide password' : 'Show password'}
+                        style={{
+                          position: 'absolute',
+                          right: '12px',
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          background: 'none',
+                          border: 'none',
+                          cursor: 'pointer',
+                          color: 'var(--color-on-surface-variant)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          padding: '4px',
+                        }}
+                      >
+                        <EyeIcon open={showResetPassword} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="reset-confirm-password" className="wk-label">
+                      Confirm new password
+                    </label>
+                    <input
+                      id="reset-confirm-password"
+                      name="confirmPassword"
+                      type={showResetPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required
+                      value={resetConfirmPassword}
+                      onChange={(e) => setResetConfirmPassword(e.target.value)}
+                      placeholder="Re-enter your new password"
+                      className="wk-input"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    id="reset-submit"
+                    disabled={isResetPending}
+                    className="wk-btn-primary"
+                    style={{ marginTop: 'var(--space-2)' }}
+                  >
+                    {isResetPending ? <SpinnerIcon /> : null}
+                    {isResetPending ? 'Updating password…' : 'Update password'}
                   </button>
                 </form>
               )}

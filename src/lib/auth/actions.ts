@@ -21,7 +21,7 @@ import {
   enqueueVerificationEmailJob,
   validateVerificationCode,
 } from '@/lib/email/verification';
-import { createSession, destroySession } from '@/lib/auth/session';
+import { createSession, destroySession, revokeAllUserSessions } from '@/lib/auth/session';
 
 export async function login(formData: FormData) {
   try {
@@ -361,7 +361,14 @@ export async function forgotPassword(formData: FormData) {
 
     const { email } = parsed.data;
     const supabase = await createClient();
-    const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
+    const requestOrigin = headerList.get('origin');
+    const hostHeader = headerList.get('x-forwarded-host') || headerList.get('host');
+    const protoHeader = headerList.get('x-forwarded-proto') || 'http';
+    const siteUrl =
+      requestOrigin ||
+      (hostHeader ? `${protoHeader}://${hostHeader}` : null) ||
+      process.env.NEXT_PUBLIC_SITE_URL ||
+      'http://localhost:3000';
 
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
       redirectTo: `${siteUrl}/api/auth/reset-password`,
@@ -374,6 +381,60 @@ export async function forgotPassword(formData: FormData) {
     return { success: true, message: 'Password reset link sent. Check your email.' };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'An unexpected error occurred.';
+    return { error: message };
+  }
+}
+
+export async function completePasswordResetAction(formData: FormData) {
+  try {
+    const newPassword = ((formData.get('newPassword') as string) || '').trim();
+    const confirmPassword = ((formData.get('confirmPassword') as string) || '').trim();
+
+    if (newPassword.length < 8) {
+      return { error: 'Password must be at least 8 characters long.' };
+    }
+    if (newPassword.length > 72) {
+      return { error: 'Password cannot exceed 72 characters.' };
+    }
+    if (newPassword !== confirmPassword) {
+      return { error: 'Passwords do not match.' };
+    }
+
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      return { error: 'Your reset session has expired or is invalid. Please request a new reset link.' };
+    }
+
+    const { error: updateError } = await supabase.auth.updateUser({
+      password: newPassword,
+    });
+
+    if (updateError) {
+      return { error: updateError.message };
+    }
+
+    // Revoke all existing application sessions across all devices (Task 5 Step 5)
+    const appUser = await prisma.user.findUnique({
+      where: { authUserId: user.id },
+    });
+    if (appUser) {
+      await revokeAllUserSessions(appUser.id);
+    }
+
+    // Clear recovery session so user signs in cleanly with their new password
+    await destroySession();
+    await supabase.auth.signOut();
+
+    return {
+      success: true,
+      message: 'Your password has been updated. You can now sign in with your new password.',
+    };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'An unexpected error occurred while resetting your password.';
     return { error: message };
   }
 }
